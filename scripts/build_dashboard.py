@@ -706,11 +706,31 @@ def try_compute_pca(summary: pd.DataFrame) -> Tuple[pd.DataFrame, str]:
     except Exception:
         return out, "not_computed"
 
-
 def build_figures(geo_df: gpd.GeoDataFrame) -> Tuple[go.Figure, go.Figure, go.Figure, Dict[str, int]]:
     map_df = geo_df.copy().reset_index(drop=True)
-    map_df["map_id"] = map_df.index.astype(str)
-    map_df["score_whei_lite"] = pd.to_numeric(map_df["score_whei_lite"], errors="coerce").fillna(0.0)
+
+    # Types propres
+    map_df["ADM1_NAME"] = map_df["ADM1_NAME"].astype(str).str.strip()
+    map_df["ADM1_PCODE"] = map_df["ADM1_PCODE"].astype(str).str.strip()
+
+    numeric_cols = [
+        "facilities_count",
+        "activities_non_empty_count",
+        "I1_facilities_per_100k",
+        "I2_activities_coverage_rate",
+        "I3_facility_type_diversity",
+        "score_whei_lite",
+        "rank_desc",
+    ]
+    for col in numeric_cols:
+        if col in map_df.columns:
+            map_df[col] = pd.to_numeric(map_df[col], errors="coerce").fillna(0.0)
+
+    # IMPORTANT:
+    # on utilise ADM1_NAME comme identifiant de carte
+    # pour éviter les problèmes de matching avec des PCode très longs et numériques
+    map_df["map_id"] = map_df["ADM1_NAME"]
+
     score_colorscale: List[Tuple[float, str]] = [
         (0.0, "#fde68a"),
         (0.25, "#93c5fd"),
@@ -718,15 +738,44 @@ def build_figures(geo_df: gpd.GeoDataFrame) -> Tuple[go.Figure, go.Figure, go.Fi
         (0.75, "#3b82f6"),
         (1.0, "#1d4ed8"),
     ]
-    geojson_obj = json.loads(map_df.to_json())
-    for i, feature in enumerate(geojson_obj.get("features", [])):
-        feature["id"] = str(i)
+
+    # GeoJSON minimal et propre
+    geojson_df = map_df[
+        [
+            "map_id",
+            "ADM1_NAME",
+            "ADM1_PCODE",
+            "I1_facilities_per_100k",
+            "I2_activities_coverage_rate",
+            "I3_facility_type_diversity",
+            "score_whei_lite",
+            "geometry",
+        ]
+    ].copy()
+
+    geojson_obj = json.loads(geojson_df.to_json())
+
+    for feature in geojson_obj["features"]:
+        fid = str(feature["properties"]["map_id"]).strip()
+        feature["id"] = fid
+
+    locations = map_df["map_id"].astype(str).str.strip()
+    feature_ids = {str(f["id"]).strip() for f in geojson_obj["features"]}
+
+    missing_in_geojson = sorted(set(locations) - feature_ids)
+    missing_in_locations = sorted(feature_ids - set(locations))
 
     map_diag = {
         "map_feature_count": len(geojson_obj.get("features", [])),
-        "map_location_count": int(map_df["map_id"].nunique()),
+        "map_location_count": int(locations.nunique()),
     }
-    zmin = 0.0
+
+    if missing_in_geojson:
+        raise RuntimeError(f"Locations absentes du GeoJSON: {missing_in_geojson}")
+    if missing_in_locations:
+        print(f"[WARN] Features GeoJSON sans score associé: {missing_in_locations}")
+
+    zmin = float(map_df["score_whei_lite"].min()) if len(map_df) else 0.0
     zmax = float(map_df["score_whei_lite"].max()) if len(map_df) else 1.0
     if np.isclose(zmin, zmax):
         zmax = zmin + 1e-9
@@ -734,9 +783,10 @@ def build_figures(geo_df: gpd.GeoDataFrame) -> Tuple[go.Figure, go.Figure, go.Fi
     fig_map = go.Figure(
         data=go.Choropleth(
             geojson=geojson_obj,
-            locations=map_df["map_id"],
-            featureidkey="id",
+            locations=locations,
             z=map_df["score_whei_lite"],
+            featureidkey="id",
+            locationmode="geojson-id",
             text=map_df["ADM1_NAME"],
             zmin=zmin,
             zmax=zmax,
@@ -799,10 +849,9 @@ def build_figures(geo_df: gpd.GeoDataFrame) -> Tuple[go.Figure, go.Figure, go.Fi
         projection_type="mercator",
         showcountries=False,
         showcoastlines=False,
-        lataxis_range=[1.4, 13.4],
-        lonaxis_range=[8.2, 16.5],
         bgcolor="rgba(0,0,0,0)",
     )
+
     fig_map.update_layout(
         title="WHEI-lite score by ADM1 region (Cameroon)",
         margin=dict(l=0, r=0, t=52, b=0),
@@ -847,33 +896,34 @@ def build_figures(geo_df: gpd.GeoDataFrame) -> Tuple[go.Figure, go.Figure, go.Fi
             "rank_desc",
         ]
     ].sort_values("rank_desc")
+
     nrows = len(table_df)
     score_cell_colors = [
         color_for_value(v, zmin, zmax, score_colorscale) for v in table_df["score_whei_lite"].tolist()
     ]
     score_text_colors = ["#ffffff" if color_luminance(c) < 0.56 else "#0f172a" for c in score_cell_colors]
     col_fill_default = ["#f8fafc"] * nrows
+
     table_fill = [
-        score_cell_colors,  # ADM1_NAME aligned with map color
-        col_fill_default,  # facilities
-        col_fill_default,  # activities_non_empty
-        col_fill_default,  # I1
-        col_fill_default,  # I2
-        col_fill_default,  # I3
-        score_cell_colors,  # score
-        col_fill_default,  # rank
+        score_cell_colors,   # ADM1_NAME
+        col_fill_default,    # facilities
+        col_fill_default,    # activities_non_empty
+        col_fill_default,    # I1
+        col_fill_default,    # I2
+        col_fill_default,    # I3
+        score_cell_colors,   # score
+        col_fill_default,    # rank
     ]
+
     default_font_col = ["#0f172a"] * nrows
-    adm1_font_col = score_text_colors
-    score_font_col = score_text_colors
     table_font_colors = [
-        adm1_font_col,
+        score_text_colors,
         default_font_col,
         default_font_col,
         default_font_col,
         default_font_col,
         default_font_col,
-        score_font_col,
+        score_text_colors,
         default_font_col,
     ]
 
@@ -922,7 +972,6 @@ def build_figures(geo_df: gpd.GeoDataFrame) -> Tuple[go.Figure, go.Figure, go.Fi
     )
 
     return fig_map, fig_bar, fig_table, map_diag
-
 
 def render_dashboard_html(
     fig_map: go.Figure,
@@ -1131,7 +1180,11 @@ def build_pipeline(
         if ctx.fallbacks_triggered:
             summary["warnings"] = "; ".join(ctx.fallbacks_triggered)
 
-        geo_df = adm1_pop.merge(summary, on=["ADM1_PCODE", "ADM1_NAME", "population"], how="left")
+        geo_df = adm1_pop.merge(
+            summary.drop(columns=["population"], errors="ignore"),
+            on=["ADM1_PCODE", "ADM1_NAME"],
+            how="left",
+        )
         for col in [
             "facilities_count",
             "activities_non_empty_count",
@@ -1145,6 +1198,14 @@ def build_pipeline(
         ]:
             if col in geo_df.columns:
                 geo_df[col] = pd.to_numeric(geo_df[col], errors="coerce").fillna(0)
+
+        
+        print("\n[DEBUG] Scores par région")
+        print(
+            geo_df[["ADM1_NAME", "ADM1_PCODE", "score_whei_lite"]]
+            .sort_values("score_whei_lite", ascending=False)
+            .to_string(index=False)
+        )
 
         fig_map, fig_bar, fig_table, map_diag = build_figures(geo_df)
         ctx.map_feature_count = map_diag.get("map_feature_count", 0)
