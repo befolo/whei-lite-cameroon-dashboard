@@ -1,0 +1,22 @@
+{
+  "timestamp_utc": "2026-03-09T18:11:06.440839+00:00",
+  "sources_used": {
+    "boundaries": "https://github.com/wmgeolab/geoBoundaries/raw/9469f09/releaseData/gbOpen/CMR/ADM1/geoBoundaries-CMR-ADM1_simplified.geojson",
+    "healthsites": "https://data.humdata.org/dataset/e4ef8126-9d18-48b1-8063-80e924ebbd9f/resource/eeae8467-1c38-44de-ab1d-c224f1f38b0a/download/cameroon_hxl.geojson",
+    "population": "https://data.humdata.org/dataset/e8db7923-6cd2-4974-ad57-14a157978cfd/resource/75d2954c-8f50-47d1-b48f-8d6dc589b663/download/cmr_admpop_adm1_2023.csv"
+  },
+  "fallbacks_triggered": [],
+  "pca_status": "computed",
+  "map_feature_count": 10,
+  "map_location_count": 10,
+  "population_column_selected": "T_TL",
+  "population_match_rate": 0.3,
+  "notes": [
+    "Population column selected: T_TL (alias_exact:t_tl).",
+    "ADM1_PCODE population join too weak (0.0%); falling back to name join.",
+    "Population join used ADM1_NAME normalized (match rate: 30.0%).",
+    "Population default=1 applied to 7 region(s).",
+    "I2 equals 0 in 8/10 region(s) due empty/unavailable Activities for those regions.",
+    "Map diagnostics: 10 features matched to 10 locations."
+  ]
+}
